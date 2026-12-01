@@ -1,0 +1,1213 @@
+openapi: 3.1.0
+info:
+  title: ParkData API
+  description: '
+
+    REST API pro evidenci parkovišť a předpověď obsazenosti (část **ParkData**).
+
+
+    * Všechny časy jsou **UTC** ve formátu ISO 8601 se `Z`.
+
+    * Čtení je veřejné, **zápis a správa webhooků vyžadují hlavičku `X-API-Key`**.
+
+    * Limit požadavků na klíč (u anonymního čtení na IP adresu); po překročení `429` s hlavičkou `Retry-After`.
+
+    * Všechny chyby mají tvar `{ "error": { "code", "message", "details" } }`.
+
+    * Webhooky: viz sekce *Webhooks* níže a `docs/webhooks.md`.
+
+    '
+  version: 1.0.0
+paths:
+  /api/v1/lots:
+    get:
+      tags:
+      - Parkoviště
+      summary: Seznam parkovišť
+      description: Parkoviště s aktuální obsazeností. Čtení je veřejné; klíč `X-API-Key` je nepovinný
+        (limit se pak počítá podle klíče).
+      operationId: get_lots_api_v1_lots_get
+      parameters:
+      - name: near
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            pattern: ^-?\d+(\.\d+)?,-?\d+(\.\d+)?$
+          - type: 'null'
+          description: Bod `lat,lon` (např. cíl cesty). Vrátí jen parkoviště v okolí.
+          examples:
+          - 50.08,14.42
+          title: Near
+        description: Bod `lat,lon` (např. cíl cesty). Vrátí jen parkoviště v okolí.
+      - name: radius
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            maximum: 20000
+            minimum: 1
+          - type: 'null'
+          description: Okruh kolem `near` v metrech (1–20 000, výchozí 1500). Jen s `near`.
+          examples:
+          - 1500
+          title: Radius
+        description: Okruh kolem `near` v metrech (1–20 000, výchozí 1500). Jen s `near`.
+      - name: sort
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - distance
+            - free
+            - name
+            type: string
+          - type: 'null'
+          description: '`distance` (jen s `near`, výchozí s `near`), `free` (nejvíc volných míst), `name`
+            (výchozí bez `near`).'
+          title: Sort
+        description: '`distance` (jen s `near`, výchozí s `near`), `free` (nejvíc volných míst), `name`
+          (výchozí bez `near`).'
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+          title: Page
+      - name: pageSize
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 20
+          title: Pagesize
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LotPage'
+        '401':
+          description: Chybí nebo je neplatný API klíč (MISSING_API_KEY, INVALID_API_KEY).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Neplatný vstup (INVALID_PARAMETER, INVALID_BODY, INVALID_EVENT, INVALID_URL, WEBHOOK_UNREACHABLE).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Překročen limit požadavků (RATE_LIMITED). Hlavička Retry-After říká, za kolik sekund
+            to jde znovu.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/lots/{lot_id}:
+    get:
+      tags:
+      - Parkoviště
+      summary: Detail parkoviště
+      operationId: get_lot_detail_api_v1_lots__lot_id__get
+      parameters:
+      - name: lot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Slug parkoviště.
+          examples:
+          - palladium
+          title: Lot Id
+        description: Slug parkoviště.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Lot'
+        '401':
+          description: Chybí nebo je neplatný API klíč (MISSING_API_KEY, INVALID_API_KEY).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Objekt neexistuje (LOT_NOT_FOUND, WEBHOOK_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Překročen limit požadavků (RATE_LIMITED). Hlavička Retry-After říká, za kolik sekund
+            to jde znovu.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/lots/{lot_id}/forecast:
+    get:
+      tags:
+      - Parkoviště
+      summary: Předpověď obsazenosti
+      description: 'Předpověď podle historie a aktuálního stavu (vzorec a příklad: `docs/predpoved.md`).'
+      operationId: get_lot_forecast_api_v1_lots__lot_id__forecast_get
+      parameters:
+      - name: lot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Slug parkoviště.
+          examples:
+          - palladium
+          title: Lot Id
+        description: Slug parkoviště.
+      - name: at
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: Čas příjezdu, ISO 8601 se zónou. Nejvýš 24 h dopředu; bez hodnoty = teď.
+          examples:
+          - '2026-12-01T08:15:00Z'
+          title: At
+        description: Čas příjezdu, ISO 8601 se zónou. Nejvýš 24 h dopředu; bez hodnoty = teď.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Forecast'
+        '401':
+          description: Chybí nebo je neplatný API klíč (MISSING_API_KEY, INVALID_API_KEY).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Objekt neexistuje (LOT_NOT_FOUND, WEBHOOK_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Neplatný vstup (INVALID_PARAMETER, INVALID_BODY, INVALID_EVENT, INVALID_URL, WEBHOOK_UNREACHABLE).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Překročen limit požadavků (RATE_LIMITED). Hlavička Retry-After říká, za kolik sekund
+            to jde znovu.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/lots/{lot_id}/events:
+    post:
+      tags:
+      - Parkoviště
+      summary: Příjem události (příjezd, odjezd, snapshot)
+      description: 'Zapíše událost a aktualizuje obsazenost. **Vyžaduje `X-API-Key`.**
+
+
+        Stejné `eventId` podruhé nic nezmění a vrátí stejnou odpověď jako poprvé (vždy 200).
+
+        Změní-li událost obsazenost, odejde odběratelům webhook `lot.occupancy_changed`.'
+      operationId: post_event_api_v1_lots__lot_id__events_post
+      security:
+      - APIKeyHeader: []
+      parameters:
+      - name: lot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Slug parkoviště.
+          examples:
+          - palladium
+          title: Lot Id
+        description: Slug parkoviště.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventResult'
+        '400':
+          description: Tělo požadavku není platný JSON (INVALID_JSON).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Chybí nebo je neplatný API klíč (MISSING_API_KEY, INVALID_API_KEY).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Objekt neexistuje (LOT_NOT_FOUND, WEBHOOK_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Konflikt (CAPACITY_EXCEEDED, INVALID_EVENT, DUPLICATE_EVENT_ID).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Neplatný vstup (INVALID_PARAMETER, INVALID_BODY, INVALID_EVENT, INVALID_URL, WEBHOOK_UNREACHABLE).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Překročen limit požadavků (RATE_LIMITED). Hlavička Retry-After říká, za kolik sekund
+            to jde znovu.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/webhooks:
+    get:
+      tags:
+      - Webhooky
+      summary: Seznam odběratelů
+      operationId: get_webhooks_list_api_v1_webhooks_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/WebhookOut'
+                type: array
+                title: Response Get Webhooks List Api V1 Webhooks Get
+        '401':
+          description: Chybí nebo je neplatný API klíč (MISSING_API_KEY, INVALID_API_KEY).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Překročen limit požadavků (RATE_LIMITED). Hlavička Retry-After říká, za kolik sekund
+            to jde znovu.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - APIKeyHeader: []
+    post:
+      tags:
+      - Webhooky
+      summary: Registrace odběratele
+      description: 'Přihlásí adresu k odběru `lot.occupancy_changed`.
+
+
+        API nejdřív pošle na adresu podepsaný `ping`; musí odpovědět **2xx**, jinak se registrace odmítne
+
+        (`WEBHOOK_UNREACHABLE`). Stejná adresa podruhé nevytvoří duplicitu: vrátí stejné `id` (200)
+
+        a odběratele znovu aktivuje, pokud byl `inactive`. Popis zpráv a podpisu: `docs/webhooks.md`.'
+      operationId: register_webhook_api_v1_webhooks_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookIn'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookOut'
+        '200':
+          description: Adresa už byla zaregistrovaná; odběratel se znovu aktivoval.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookOut'
+        '400':
+          description: Tělo požadavku není platný JSON (INVALID_JSON).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Chybí nebo je neplatný API klíč (MISSING_API_KEY, INVALID_API_KEY).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Neplatný vstup (INVALID_PARAMETER, INVALID_BODY, INVALID_EVENT, INVALID_URL, WEBHOOK_UNREACHABLE).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Překročen limit požadavků (RATE_LIMITED). Hlavička Retry-After říká, za kolik sekund
+            to jde znovu.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - APIKeyHeader: []
+  /api/v1/webhooks/{sub_id}:
+    delete:
+      tags:
+      - Webhooky
+      summary: Odhlášení odběratele
+      operationId: delete_webhook_api_v1_webhooks__sub_id__delete
+      security:
+      - APIKeyHeader: []
+      parameters:
+      - name: sub_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub-\d+$
+          description: Id odběratele.
+          examples:
+          - sub-12
+          title: Sub Id
+        description: Id odběratele.
+      responses:
+        '204':
+          description: Successful Response
+        '401':
+          description: Chybí nebo je neplatný API klíč (MISSING_API_KEY, INVALID_API_KEY).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Objekt neexistuje (LOT_NOT_FOUND, WEBHOOK_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Překročen limit požadavků (RATE_LIMITED). Hlavička Retry-After říká, za kolik sekund
+            to jde znovu.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/webhooks/{sub_id}/deliveries:
+    get:
+      tags:
+      - Webhooky
+      summary: Historie doručení
+      description: 'Stav každého doručení: počet pokusů, poslední HTTP status a chyba. Nejnovější první.'
+      operationId: get_deliveries_api_v1_webhooks__sub_id__deliveries_get
+      security:
+      - APIKeyHeader: []
+      parameters:
+      - name: sub_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^sub-\d+$
+          description: Id odběratele.
+          examples:
+          - sub-12
+          title: Sub Id
+        description: Id odběratele.
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+          title: Page
+      - name: pageSize
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 20
+          title: Pagesize
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryPage'
+        '401':
+          description: Chybí nebo je neplatný API klíč (MISSING_API_KEY, INVALID_API_KEY).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Objekt neexistuje (LOT_NOT_FOUND, WEBHOOK_NOT_FOUND).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Neplatný vstup (INVALID_PARAMETER, INVALID_BODY, INVALID_EVENT, INVALID_URL, WEBHOOK_UNREACHABLE).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Překročen limit požadavků (RATE_LIMITED). Hlavička Retry-After říká, za kolik sekund
+            to jde znovu.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /health:
+    get:
+      tags:
+      - Provoz
+      summary: Kontrola běhu
+      description: 'Vrací `{"status": "ok"}`, když aplikace běží a funguje databáze. Bez klíče a bez limitu.'
+      operationId: health_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: Databáze není dostupná (DB_UNAVAILABLE).
+webhooks:
+  lot.occupancy_changed:
+    post:
+      summary: Změna obsazenosti
+      description: 'ParkData **posílá** tuto zprávu (`POST`) na zaregistrovanou adresu při každé změně
+        obsazenosti.
+
+
+        Odběratel má odpovědět rychle kódem **2xx**. Jiná odpověď nebo timeout = opakování
+
+        po 1 s, 10 s, 1 min a 5 min; pak je odběratel `inactive`.'
+      operationId: occupancy_changed_webhooklot_occupancy_changed_post
+      parameters:
+      - description: '`sha256=<HMAC-SHA256(WEBHOOK_SECRET, tělo)>` – viz docs/webhooks.md'
+        required: true
+        schema:
+          type: string
+          title: X-Signature
+          description: '`sha256=<HMAC-SHA256(WEBHOOK_SECRET, tělo)>` – viz docs/webhooks.md'
+          examples:
+          - sha256=9f2c...
+        name: x-signature
+        in: header
+      - description: Unikátní id zprávy; při opakování stejné. Odběratel podle něj duplicity zahazuje.
+        required: true
+        schema:
+          type: string
+          title: X-Event-Id
+          description: Unikátní id zprávy; při opakování stejné. Odběratel podle něj duplicity zahazuje.
+          examples:
+          - parkdata-b-7f3a9c
+        name: x-event-id
+        in: header
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OccupancyChangedPayload'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  ping:
+    post:
+      summary: Testovací ping při registraci
+      description: Při `POST /webhooks` pošle ParkData na novou adresu podepsaný ping. Bez odpovědi **2xx**
+        se registrace odmítne.
+      operationId: ping_webhookping_post
+      parameters:
+      - description: Stejný podpis jako u ostatních zpráv.
+        required: true
+        schema:
+          type: string
+          title: X-Signature
+          description: Stejný podpis jako u ostatních zpráv.
+        name: x-signature
+        in: header
+      - description: Id pingu (`ping-<uuid>`).
+        required: true
+        schema:
+          type: string
+          title: X-Event-Id
+          description: Id pingu (`ping-<uuid>`).
+        name: x-event-id
+        in: header
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PingPayload'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+components:
+  schemas:
+    DeliveryOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        eventId:
+          type: string
+          title: Eventid
+          description: Hodnota hlavičky X-Event-Id.
+          examples:
+          - parkdata-b-7f3a9c
+        event:
+          type: string
+          title: Event
+          examples:
+          - lot.occupancy_changed
+        status:
+          type: string
+          enum:
+          - pending
+          - delivered
+          - failed
+          title: Status
+        attempts:
+          type: integer
+          title: Attempts
+        lastStatusCode:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Laststatuscode
+        lastError:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Lasterror
+        createdAt:
+          type: string
+          title: Createdat
+        lastAttemptAt:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Lastattemptat
+        nextAttemptAt:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Nextattemptat
+      type: object
+      required:
+      - id
+      - eventId
+      - event
+      - status
+      - attempts
+      - lastStatusCode
+      - lastError
+      - createdAt
+      - lastAttemptAt
+      - nextAttemptAt
+      title: DeliveryOut
+    DeliveryPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/DeliveryOut'
+          type: array
+          title: Items
+        page:
+          type: integer
+          title: Page
+        pageSize:
+          type: integer
+          title: Pagesize
+        total:
+          type: integer
+          title: Total
+        totalPages:
+          type: integer
+          title: Totalpages
+      type: object
+      required:
+      - items
+      - page
+      - pageSize
+      - total
+      - totalPages
+      title: DeliveryPage
+    ErrorBody:
+      properties:
+        code:
+          type: string
+          title: Code
+          description: Strojově čitelný kód chyby.
+          examples:
+          - LOT_NOT_FOUND
+        message:
+          type: string
+          title: Message
+          description: Popis chyby pro člověka.
+          examples:
+          - Parkoviště 'xyz' neexistuje.
+        details:
+          additionalProperties: true
+          type: object
+          title: Details
+          description: Doplňující údaje (může být prázdné).
+      type: object
+      required:
+      - code
+      - message
+      title: ErrorBody
+    ErrorResponse:
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorBody'
+      type: object
+      required:
+      - error
+      title: ErrorResponse
+    EventIn:
+      properties:
+        eventId:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Eventid
+          description: Unikátní id události. Stejné id podruhé se ignoruje.
+          examples:
+          - b-7f3a9c
+        type:
+          type: string
+          enum:
+          - arrival
+          - departure
+          - snapshot
+          title: Type
+          description: arrival = příjezd, departure = odjezd, snapshot = celkový stav ze senzoru.
+        timestamp:
+          type: string
+          title: Timestamp
+          description: Čas události, ISO 8601 v UTC se Z.
+          examples:
+          - '2026-12-01T08:14:02Z'
+        value:
+          anyOf:
+          - type: integer
+            maximum: 1000000.0
+            minimum: 0.0
+          - type: 'null'
+          title: Value
+          description: 'arrival/departure: počet aut (výchozí 1); snapshot: celková obsazenost.'
+        source:
+          anyOf:
+          - type: string
+            maxLength: 64
+          - type: 'null'
+          title: Source
+          description: Odesílatel; výchozí je jméno klienta podle API klíče.
+          examples:
+          - kam-zaparkovat
+      type: object
+      required:
+      - eventId
+      - type
+      - timestamp
+      title: EventIn
+    EventResult:
+      properties:
+        eventId:
+          type: string
+          title: Eventid
+        lotId:
+          type: string
+          title: Lotid
+        type:
+          type: string
+          title: Type
+        timestamp:
+          type: string
+          title: Timestamp
+        occupied:
+          type: integer
+          title: Occupied
+        capacity:
+          type: integer
+          title: Capacity
+        freeSpots:
+          type: integer
+          title: Freespots
+        changed:
+          type: boolean
+          title: Changed
+          description: Změnila událost obsazenost? Jen tehdy se posílá webhook.
+      type: object
+      required:
+      - eventId
+      - lotId
+      - type
+      - timestamp
+      - occupied
+      - capacity
+      - freeSpots
+      - changed
+      title: EventResult
+    Forecast:
+      properties:
+        lotId:
+          type: string
+          title: Lotid
+        at:
+          type: string
+          title: At
+          description: Čas, pro který platí předpověď (UTC).
+          examples:
+          - '2026-12-01T08:15:00Z'
+        capacity:
+          type: integer
+          title: Capacity
+        predictedOccupied:
+          type: integer
+          title: Predictedoccupied
+        predictedFree:
+          type: integer
+          title: Predictedfree
+        freeProbability:
+          type: number
+          title: Freeprobability
+          description: Pravděpodobnost, že tam bude volné místo (0–1).
+          examples:
+          - 0.93
+        lowConfidence:
+          type: boolean
+          title: Lowconfidence
+          description: true = chybí historie, předpověď vychází jen z aktuálního stavu.
+        basis:
+          $ref: '#/components/schemas/ForecastBasis'
+      type: object
+      required:
+      - lotId
+      - at
+      - capacity
+      - predictedOccupied
+      - predictedFree
+      - freeProbability
+      - lowConfidence
+      - basis
+      title: Forecast
+    ForecastBasis:
+      properties:
+        currentOccupied:
+          type: integer
+          title: Currentoccupied
+        historicalAverage:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Historicalaverage
+          description: Historický průměr pro cílový čas; null = historie chybí.
+        minutesAhead:
+          type: integer
+          title: Minutesahead
+        tauMinutes:
+          type: integer
+          title: Tauminutes
+      type: object
+      required:
+      - currentOccupied
+      - historicalAverage
+      - minutesAhead
+      - tauMinutes
+      title: ForecastBasis
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    Health:
+      properties:
+        status:
+          type: string
+          const: ok
+          title: Status
+      type: object
+      required:
+      - status
+      title: Health
+    Lot:
+      properties:
+        id:
+          type: string
+          title: Id
+          description: Slug parkoviště, stejný ve všech částech projektu.
+          examples:
+          - palladium
+        name:
+          type: string
+          title: Name
+          examples:
+          - OC Palladium
+        lat:
+          type: number
+          title: Lat
+          examples:
+          - 50.0893
+        lon:
+          type: number
+          title: Lon
+          examples:
+          - 14.429
+        capacity:
+          type: integer
+          title: Capacity
+          examples:
+          - 200
+        address:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Address
+          examples:
+          - náměstí Republiky 1078/1
+        occupied:
+          type: integer
+          title: Occupied
+          description: Aktuální počet obsazených míst.
+          examples:
+          - 187
+        freeSpots:
+          type: integer
+          title: Freespots
+          description: capacity − occupied
+          examples:
+          - 13
+      type: object
+      required:
+      - id
+      - name
+      - lat
+      - lon
+      - capacity
+      - address
+      - occupied
+      - freeSpots
+      title: Lot
+    LotListItem:
+      properties:
+        id:
+          type: string
+          title: Id
+          description: Slug parkoviště, stejný ve všech částech projektu.
+          examples:
+          - palladium
+        name:
+          type: string
+          title: Name
+          examples:
+          - OC Palladium
+        lat:
+          type: number
+          title: Lat
+          examples:
+          - 50.0893
+        lon:
+          type: number
+          title: Lon
+          examples:
+          - 14.429
+        capacity:
+          type: integer
+          title: Capacity
+          examples:
+          - 200
+        address:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Address
+          examples:
+          - náměstí Republiky 1078/1
+        occupied:
+          type: integer
+          title: Occupied
+          description: Aktuální počet obsazených míst.
+          examples:
+          - 187
+        freeSpots:
+          type: integer
+          title: Freespots
+          description: capacity − occupied
+          examples:
+          - 13
+        distanceM:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Distancem
+          description: Vzdálenost od bodu near v metrech; null, když near chybí.
+          examples:
+          - 420
+      type: object
+      required:
+      - id
+      - name
+      - lat
+      - lon
+      - capacity
+      - address
+      - occupied
+      - freeSpots
+      title: LotListItem
+    LotPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/LotListItem'
+          type: array
+          title: Items
+        page:
+          type: integer
+          title: Page
+        pageSize:
+          type: integer
+          title: Pagesize
+        total:
+          type: integer
+          title: Total
+          description: Počet parkovišť po filtrování (ne jen na této stránce).
+        totalPages:
+          type: integer
+          title: Totalpages
+      type: object
+      required:
+      - items
+      - page
+      - pageSize
+      - total
+      - totalPages
+      title: LotPage
+    OccupancyChangedPayload:
+      properties:
+        event:
+          type: string
+          const: lot.occupancy_changed
+          title: Event
+        lotId:
+          type: string
+          title: Lotid
+          examples:
+          - palladium
+        occupied:
+          type: integer
+          title: Occupied
+          examples:
+          - 187
+        capacity:
+          type: integer
+          title: Capacity
+          examples:
+          - 200
+        freeSpots:
+          type: integer
+          title: Freespots
+          examples:
+          - 13
+        timestamp:
+          type: string
+          title: Timestamp
+          description: Čas události, která obsazenost změnila (UTC).
+          examples:
+          - '2026-12-01T08:14:05Z'
+      type: object
+      required:
+      - event
+      - lotId
+      - occupied
+      - capacity
+      - freeSpots
+      - timestamp
+      title: OccupancyChangedPayload
+    PingPayload:
+      properties:
+        event:
+          type: string
+          const: ping
+          title: Event
+        subscriptionId:
+          type: string
+          title: Subscriptionid
+          examples:
+          - sub-12
+        timestamp:
+          type: string
+          title: Timestamp
+          examples:
+          - '2026-12-01T08:14:05Z'
+      type: object
+      required:
+      - event
+      - subscriptionId
+      - timestamp
+      title: PingPayload
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+    WebhookIn:
+      properties:
+        url:
+          type: string
+          maxLength: 2048
+          minLength: 1
+          title: Url
+          description: Adresa, na kterou se budou posílat změny (POST).
+          examples:
+          - http://localhost:9000/hooks/parkdata
+      type: object
+      required:
+      - url
+      title: WebhookIn
+    WebhookOut:
+      properties:
+        id:
+          type: string
+          title: Id
+          examples:
+          - sub-12
+        url:
+          type: string
+          title: Url
+        status:
+          type: string
+          enum:
+          - active
+          - inactive
+          title: Status
+          description: inactive = poslední doručení definitivně selhalo.
+        createdAt:
+          type: string
+          title: Createdat
+      type: object
+      required:
+      - id
+      - url
+      - status
+      - createdAt
+      title: WebhookOut
+  securitySchemes:
+    APIKeyHeader:
+      type: apiKey
+      description: API klíč (povinný pro zápis).
+      in: header
+      name: X-API-Key
+tags:
+- name: Parkoviště
+  description: Seznam, detail, předpověď a příjem událostí.
+- name: Webhooky
+  description: Registrace odběratelů a historie doručení.
+- name: Provoz
+  description: Kontrola, že aplikace běží.
