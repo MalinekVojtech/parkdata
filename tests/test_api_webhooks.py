@@ -205,14 +205,17 @@ def test_connection_errors_are_recorded(client, receiver):
     webhook = register(client, receiver)
     receiver.close()                                                            # odběratel přestane poslouchat
     post_event(client, "down")
-    deadline = time.time() + 5
+    # Na Windows spojení na zavřený port čeká na timeout (1 s na pokus), proto delší limit
+    # a řidší dotazování (jinak test narazí na rate limit 60/min a dostane 429).
+    deadline = time.time() + 15
     item = None
     while time.time() < deadline:
         item = deliveries(client, webhook["id"])["items"][0]
         if item["status"] == "failed":
             break
-        time.sleep(0.05)
-    assert item["status"] == "failed" and item["lastStatusCode"] is None and "Error" in item["lastError"]
+        time.sleep(0.5)
+    assert item["status"] == "failed" and item["lastStatusCode"] is None
+    assert item["lastError"].startswith("Connect")      # ConnectError (Linux) / ConnectTimeout (Windows)
 
 
 def test_reregistration_reactivates_inactive_subscriber(client, receiver):
