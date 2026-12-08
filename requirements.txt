@@ -1,2 +1,7 @@
 tzdata
 pytest
+fastapi
+uvicorn
+httpx
+python-dotenv
+pyyaml
