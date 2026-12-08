@@ -3,6 +3,12 @@ import os
 import sqlite3
 from pathlib import Path
 
+try:  # načte .env, aby reset_data a simulátor používaly stejnou databázi jako API
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 # Cesta k databázi jde nastavit proměnnou prostředí PARKDATA_DB (viz .env.example)
 DB_PATH = os.getenv("PARKDATA_DB", str(Path(__file__).resolve().parents[2] / "parkdata.db"))
 
