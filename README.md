@@ -7,6 +7,8 @@ Evidence parkovišť a předpověď obsazenosti. Je to jedna ze dvou aplikací p
 * **Webhooky** – ParkData sama oznámí odběrateli změnu obsazenosti
 * **Simulátor** – vygeneruje historii a živý provoz, ať je na prezentaci co ukázat
 
+* Kontrakt s druhou aplikací: [docs/kontrakt.md](docs/kontrakt.md)
+
 ## Spuštění
 
 ```bash
